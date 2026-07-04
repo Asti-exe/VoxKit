@@ -28,14 +28,13 @@ import numpy as np
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 from ..auth import decode_token
 from ..db import SessionLocal, User
-from ..engine.dsp import convert_chunk as dsp_convert_chunk, PRESETS
+from ..engine.dsp import StreamVoice, PRESETS
 from ..engine.audio_io import pcm16_to_float, float_to_pcm16
 from ..engine import neural
 
 router = APIRouter()
 
-FADE = 128            # samples cross-faded between chunks to avoid clicks
-MAX_CHUNK = 1 << 17   # 128k samples (~2.7s @48k) — reject absurd frames
+MAX_CHUNK = 1 << 15   # 32k samples (~0.7s @48k) — reject absurd frames
 
 
 class _Agc:
@@ -80,7 +79,9 @@ async def realtime(ws: WebSocket, token: str = Query(...),
     await ws.send_text(json.dumps({"ok": True, "preset": preset, "sr": sr,
                                    "engine": "neural" if use_neural else "dsp"}))
 
-    tail = np.zeros(FADE, dtype=np.float32)
+    # StreamVoice is stateful: its pitch shifter and effects run continuously
+    # across chunks, so output is seamless regardless of chunk boundaries.
+    voice = StreamVoice(sr, preset)
     agc = _Agc()
     try:
         while True:
@@ -92,6 +93,7 @@ async def realtime(ws: WebSocket, token: str = Query(...),
                     ctrl = json.loads(msg["text"])
                     if ctrl.get("preset") in PRESETS:
                         preset = ctrl["preset"]
+                        voice.set_preset(preset)
                         await ws.send_text(json.dumps({"ok": True, "preset": preset}))
                 except Exception:
                     pass
@@ -102,20 +104,11 @@ async def realtime(ws: WebSocket, token: str = Query(...),
             x = pcm16_to_float(msg["bytes"])
             if x.size == 0 or x.size > MAX_CHUNK:
                 continue
-            # convert_chunk skips per-chunk peak normalization; AGC below
-            # handles audibility without amplifying silence.
             if use_neural:
                 y = neural.convert_realtime(x, sr, preset)
             else:
-                y = dsp_convert_chunk(x, sr, preset)
+                y = voice.process(x)
             y = agc(y)
-
-            # cross-fade with previous tail to avoid clicks at chunk seams
-            n = min(FADE, len(y))
-            ramp = np.linspace(0, 1, n, dtype=np.float32)
-            y[:n] = y[:n] * ramp + tail[:n] * (1 - ramp)
-            tail = y[-FADE:].copy() if len(y) >= FADE else np.zeros(FADE, dtype=np.float32)
-
             await ws.send_bytes(float_to_pcm16(y))
     except WebSocketDisconnect:
         pass

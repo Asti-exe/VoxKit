@@ -236,10 +236,106 @@ def convert(audio: np.ndarray, sr: int, preset_id: str) -> np.ndarray:
     return style(audio, sr, p.pitch, p.formant, p.effect)
 
 
-def convert_chunk(audio: np.ndarray, sr: int, preset_id: str) -> np.ndarray:
-    """Like convert(), but for short real-time streaming chunks: skips peak
-    normalization so near-silent chunks are not blasted up to full volume."""
-    if preset_id not in PRESETS:
-        raise ValueError(f"unknown preset '{preset_id}'")
-    p = PRESETS[preset_id]
-    return style(audio, sr, p.pitch, p.formant, p.effect, normalize=False)
+# ---------- streaming (real-time) engine ----------
+#
+# The phase vocoder above is fine for whole files (one head/tail edge per
+# clip) but is the WRONG tool for a live stream: processing each ~43ms chunk
+# independently resets vocoder phase and fades both chunk edges, which turns
+# a large fraction of EVERY chunk into silence/garble — speech stutters in
+# and out ~23 times a second. Streaming needs stateful processing that is
+# continuous across chunk boundaries.
+#
+# StreamVoice below implements the classic dual-tap delay-line pitch shifter
+# (the algorithm inside hardware harmonizers/voice changers): input goes into
+# a ring buffer; two read taps sweep a sawtooth delay at the pitch ratio,
+# cross-faded with sin^2/cos^2 weights that always sum to 1, so output is
+# gap-free and continuous no matter how the input is chunked. Character
+# effects keep their own state (ring-mod phase, bandpass filter memory) so
+# they are also seamless across chunks.
+#
+# Honest trade-off: a delay-line shifter has a slight doubling/flutter at
+# large shifts — the normal "voice changer" sound. Formant shaping is not
+# applied in the realtime path (it would need the vocoder). Fully-human
+# quality live conversion needs the GPU neural path (see engine/neural.py).
+
+
+class _StreamPitchShifter:
+    """Stateful, chunk-size-agnostic pitch shifter (dual-tap delay line)."""
+
+    def __init__(self, sr: int, win_ms: float = 30.0):
+        self.sr = sr
+        self.win = max(256, int(sr * win_ms / 1000.0))
+        self.size = 1 << 16                      # ring buffer (>1s @48k)
+        self.buf = np.zeros(self.size, dtype=np.float32)
+        self.t = 0                               # absolute write counter
+        self.d = 0.0                             # tap delay phase in [0, win)
+        self.guard = 4                           # samples behind write head
+
+    def process(self, x: np.ndarray, ratio: float) -> np.ndarray:
+        n = len(x)
+        if n == 0:
+            return x
+        pos = (self.t + np.arange(n)) % self.size
+        self.buf[pos] = x
+
+        d1 = (self.d + (1.0 - ratio) * np.arange(1, n + 1)) % self.win
+        self.d = float(d1[-1])
+        t_abs = self.t + np.arange(n)
+        out = np.zeros(n, dtype=np.float32)
+        for dly in (d1, (d1 + self.win / 2.0) % self.win):
+            p = t_abs - self.guard - dly         # fractional read position
+            p0 = np.floor(p).astype(np.int64)
+            frac = (p - p0).astype(np.float32)
+            s0 = self.buf[p0 % self.size]
+            s1 = self.buf[(p0 + 1) % self.size]
+            w = np.sin(np.pi * dly / self.win).astype(np.float32) ** 2
+            out += w * ((1.0 - frac) * s0 + frac * s1)
+        self.t += n
+        return out
+
+
+class StreamVoice:
+    """Per-connection streaming voice: stateful pitch shift + effects."""
+
+    def __init__(self, sr: int, preset_id: str):
+        self.sr = sr
+        self.shifter = _StreamPitchShifter(sr)
+        self.ring_phase = 0.0
+        self.set_preset(preset_id)
+
+    def set_preset(self, preset_id: str):
+        if preset_id not in PRESETS:
+            raise ValueError(f"unknown preset '{preset_id}'")
+        p = PRESETS[preset_id]
+        self.ratio = 2.0 ** (p.pitch / 12.0)
+        self.effect = p.effect
+        self._sos = None
+        self._zi = None
+        if p.effect == "radio":
+            self._sos = butter(4, [300, 3000], btype="band", fs=self.sr, output="sos")
+        elif p.effect == "warmth":
+            self._sos = butter(4, [80, 6000], btype="band", fs=self.sr, output="sos")
+        if self._sos is not None:
+            self._zi = np.zeros((self._sos.shape[0], 2))
+
+    def _effect(self, x: np.ndarray) -> np.ndarray:
+        if self.effect is None:
+            return x
+        if self.effect == "ring":
+            ph = self.ring_phase + 2 * np.pi * 55.0 * np.arange(1, len(x) + 1) / self.sr
+            self.ring_phase = float(ph[-1] % (2 * np.pi))
+            return (0.7 * x + 0.6 * x * np.sin(ph)).astype(np.float32)
+        if self.effect == "bitcrush":
+            return _bitcrush(x, 6)
+        if self.effect in ("radio", "warmth"):
+            y, self._zi = sosfilt(self._sos, x, zi=self._zi)
+            gain = 1.4 if self.effect == "radio" else 1.0
+            return (y * gain).astype(np.float32)
+        return x
+
+    def process(self, x: np.ndarray) -> np.ndarray:
+        y = x.astype(np.float32)
+        if abs(self.ratio - 1.0) > 1e-4:
+            y = self.shifter.process(y, self.ratio)
+        y = self._effect(y)
+        return np.clip(y, -1.0, 1.0).astype(np.float32)
