@@ -1,0 +1,18 @@
+# python
+__pycache__/
+.venv/
+*.db
+
+# node
+node_modules/
+dist/
+
+# local data / secrets
+.env
+backend/storage/*
+!backend/storage/.gitkeep
+
+# downloaded model weights (see README for the download step)
+backend/app/models/tts/*.onnx
+backend/app/models/tts/*.onnx.json
+backend/app/models/seedvc/

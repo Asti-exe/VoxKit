@@ -1,0 +1,38 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; }
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(1100px 600px at 15% -10%, rgba(124,92,255,0.14), transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, rgba(34,211,238,0.10), transparent 55%),
+    #0a0b0f;
+  color: #e7e9f0;
+  font-family: "Space Grotesk", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* thin patch-cable divider used as the signature accent */
+.cable {
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #7c5cff 20%, #22d3ee 55%, #ff5c8a 85%, transparent);
+  opacity: 0.7;
+}
+
+.panel { background: #12141c; border: 1px solid #242838; border-radius: 16px; }
+.chip  { border: 1px solid #242838; background: #0f1119; }
+
+/* animated VU / waveform bars — the memorable element */
+@keyframes vu { 0%,100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+.bar { transform-origin: bottom; animation: vu 1.1s ease-in-out infinite; }
+
+button:focus-visible, input:focus-visible, a:focus-visible {
+  outline: 2px solid #22d3ee; outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) { .bar { animation: none; } }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #242838; border-radius: 10px; }

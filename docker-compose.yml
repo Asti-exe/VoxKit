@@ -1,0 +1,17 @@
+services:
+  backend:
+    build: ./backend
+    ports: ["8000:8000"]
+    environment:
+      - VOXKIT_JWT_SECRET=dev-secret-change-me
+    volumes:
+      - ./backend/storage:/app/storage
+      - voxkit_db:/app
+  # For production swap SQLite -> Postgres by adding a db service and
+  # setting VOXKIT_DB_URL. MinIO can replace local storage:
+  # minio:
+  #   image: minio/minio
+  #   command: server /data --console-address ":9001"
+  #   ports: ["9000:9000","9001:9001"]
+volumes:
+  voxkit_db:
