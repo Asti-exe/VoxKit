@@ -36,11 +36,21 @@ class PiperVoiceInfo:
 
 
 PIPER_VOICES: dict[str, PiperVoiceInfo] = {v.id: v for v in [
-    PiperVoiceInfo("piper_amy",        "en_US-amy-medium",        "Amy",           "female", "Warm, friendly US female"),
-    PiperVoiceInfo("piper_hfc_female", "en_US-hfc_female-medium", "Harper",        "female", "Clear, soothing US female"),
-    PiperVoiceInfo("piper_lessac",     "en_US-lessac-medium",     "Lessac",        "female", "Smooth US narrator (female)"),
-    PiperVoiceInfo("piper_ryan",       "en_US-ryan-high",         "Ryan",          "male",   "Natural conversational US male"),
-    PiperVoiceInfo("piper_hfc_male",   "en_US-hfc_male-medium",   "Hudson",        "male",   "Deep, calm US male"),
+    # -- US voices --
+    PiperVoiceInfo("piper_amy",        "en_US-amy-medium",        "Amy (US)",      "female", "Warm, friendly US female"),
+    PiperVoiceInfo("piper_hfc_female", "en_US-hfc_female-medium", "Harper (US)",   "female", "Clear, soothing US female"),
+    PiperVoiceInfo("piper_lessac",     "en_US-lessac-medium",     "Lessac (US)",   "female", "Smooth US narrator (female)"),
+    PiperVoiceInfo("piper_kristin",    "en_US-kristin-medium",    "Kristin (US)",  "female", "Bright, upbeat US female"),
+    PiperVoiceInfo("piper_ljspeech",   "en_US-ljspeech-high",     "Linda (US)",    "female", "Classic audiobook US female"),
+    PiperVoiceInfo("piper_ryan",       "en_US-ryan-high",         "Ryan (US)",     "male",   "Natural conversational US male"),
+    PiperVoiceInfo("piper_hfc_male",   "en_US-hfc_male-medium",   "Hudson (US)",   "male",   "Deep, calm US male"),
+    PiperVoiceInfo("piper_joe",        "en_US-joe-medium",        "Joe (US)",      "male",   "Easygoing everyday US male"),
+    PiperVoiceInfo("piper_john",       "en_US-john-medium",       "John (US)",     "male",   "Mature, grounded US male"),
+    PiperVoiceInfo("piper_bryce",      "en_US-bryce-medium",      "Bryce (US)",    "male",   "Youthful, energetic US male"),
+    # -- accents --
+    PiperVoiceInfo("piper_alan",       "en_GB-alan-medium",       "Alan (UK)",     "accent", "British English male"),
+    PiperVoiceInfo("piper_alba",       "en_GB-alba-medium",       "Alba (Scottish)", "accent", "Scottish English female"),
+    PiperVoiceInfo("piper_northern",   "en_GB-northern_english_male-medium", "Rowan (Northern UK)", "accent", "Northern English male"),
 ]}
 
 # Old DSP preset ids keep working on /api/tts by mapping to the closest

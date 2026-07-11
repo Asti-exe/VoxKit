@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { Mic, Headphones } from 'lucide-react'
 import { api, token } from '../lib'
-import { Btn } from './ui'
+import { Btn, Scope, VoiceCard, LevelLED, useToast } from './ui'
 
 // Mic capture runs in an AudioWorklet (the deprecated ScriptProcessorNode is
 // unreliable and can stall). It batches 128-sample render quanta into ~43ms
@@ -30,26 +31,15 @@ const STATUS_LABEL = {
   live: 'Live — speak now', reconnecting: 'Reconnecting…', error: 'Connection failed',
 }
 
-function Meter({ label, level }) {
-  return (
-    <div className="flex items-center gap-2">
-      <span className="font-mono text-[10px] uppercase text-dim w-8">{label}</span>
-      <div className="h-2 flex-1 rounded bg-line/40 overflow-hidden">
-        <div className="h-full bg-signal transition-[width] duration-75"
-          style={{ width: `${Math.min(100, level * 300)}%` }} />
-      </div>
-    </div>
-  )
-}
-
 export default function Realtime() {
+  const toast = useToast()
   const [voices, setVoices] = useState([])
   const [preset, setPreset] = useState('male_warm')
   const [status, setStatus] = useState('idle')
-  const [err, setErr] = useState('')
   const [inLvl, setInLvl] = useState(0)
   const [outLvl, setOutLvl] = useState(0)
   const [health, setHealth] = useState({ underruns: 0, cushion: 150 })
+  const [traces, setTraces] = useState([])
   const ref = useRef({})
   const live = status === 'live' || status === 'reconnecting'
 
@@ -58,9 +48,10 @@ export default function Realtime() {
     if (status === 'live' && ref.current.ws?.readyState === 1)
       ref.current.ws.send(JSON.stringify({ preset }))
   }, [preset, status])
-  // Meter/health UI updates are throttled to ~7fps: calling setState per
-  // audio chunk (23x/s) janks the main thread, which delays ws.onmessage
-  // and causes the very playback underruns we're trying to avoid.
+  // Meter/health UI updates are throttled to ~7fps: setState per audio chunk
+  // (23x/s) janks the main thread, delaying ws.onmessage and causing the very
+  // playback underruns we're trying to avoid. (The Scope draws on its own
+  // rAF loop directly from the AnalyserNodes — zero React involvement.)
   useEffect(() => {
     if (!live) return
     const id = setInterval(() => {
@@ -91,7 +82,7 @@ export default function Realtime() {
     ref.current.ws = ws
     ref.current.playT = 0
 
-    ws.onopen = () => { ref.current.retries = 0; setStatus('live'); setErr('') }
+    ws.onopen = () => { ref.current.retries = 0; setStatus('live') }
     ws.onmessage = (m) => {
       if (typeof m.data === 'string') return
       const pcm = new Int16Array(m.data)
@@ -100,13 +91,11 @@ export default function Realtime() {
       const ch = buf.getChannelData(0)
       for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768
       ref.current.outLvl = rms(ch)
-      const s = ctx.createBufferSource(); s.buffer = buf; s.connect(ctx.destination)
+      const s = ctx.createBufferSource(); s.buffer = buf
+      s.connect(ref.current.outBus)           // outBus → analyser → destination
       // Jitter-buffered playback: build a cushion ONCE, then schedule chunks
       // back-to-back so they play gap-free. Only rebuild after a true
-      // underrun (clock nearly caught up with the schedule); re-adding lead
-      // per-chunk (the old code) turned every jitter spike into an audible
-      // gap + click. The cushion grows adaptively if underruns keep coming
-      // (busy machine), trading a little latency for smoothness.
+      // underrun; the cushion grows adaptively if underruns keep coming.
       const now = ctx.currentTime
       if (!ref.current.playT || ref.current.playT < now + 0.02) {
         if (ref.current.playT) {
@@ -118,18 +107,18 @@ export default function Realtime() {
       }
       s.start(ref.current.playT); ref.current.playT += buf.duration
     }
-    ws.onerror = () => setErr('WebSocket error — is the backend running on :8000?')
+    ws.onerror = () => toast.error('WebSocket error — is the backend running on :8000?')
     ws.onclose = () => {
       if (!ref.current.wantLive) return
       const n = (ref.current.retries = (ref.current.retries || 0) + 1)
-      if (n > 5) { setStatus('error'); setErr('Lost connection after 5 retries.'); return }
+      if (n > 5) { setStatus('error'); toast.error('Lost connection after 5 retries.'); return }
       setStatus('reconnecting')
       setTimeout(() => { if (ref.current.wantLive) connect(ctx) }, 400 * n)
     }
   }
 
   async function start() {
-    setErr(''); setStatus('connecting')
+    setStatus('connecting')
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
@@ -151,64 +140,79 @@ export default function Realtime() {
         for (let i = 0; i < f.length; i++) pcm[i] = Math.max(-1, Math.min(1, f[i])) * 32767
         ws.send(pcm.buffer)
       }
+      // The Scope's two traces tap REAL audio: mic input and converted return.
+      const analyserIn = ctx.createAnalyser(); analyserIn.fftSize = 1024
+      src.connect(analyserIn)
+      const outBus = ctx.createGain()
+      const analyserOut = ctx.createAnalyser(); analyserOut.fftSize = 1024
+      outBus.connect(analyserOut); analyserOut.connect(ctx.destination)
       // keep the worklet pulled by the graph without echoing the raw mic
       const sink = ctx.createGain(); sink.gain.value = 0
       src.connect(node); node.connect(sink); sink.connect(ctx.destination)
 
-      ref.current = { stream, ctx, node, sink, wantLive: true, retries: 0 }
+      ref.current = { stream, ctx, node, sink, outBus, wantLive: true, retries: 0 }
+      setTraces([
+        { analyser: analyserIn, color: 'bone', label: 'MIC' },
+        { analyser: analyserOut, color: 'vu', label: 'RETURN' },
+      ])
       connect(ctx)
-    } catch (e) { setStatus('error'); setErr(e.message) }
+    } catch (e) { setStatus('error'); toast.error(e.message) }
   }
 
   function stop() {
     const { stream, ctx, node, sink, ws } = ref.current
     ref.current.wantLive = false
     try { ws?.close(); node?.disconnect(); sink?.disconnect(); ctx?.close(); stream?.getTracks().forEach((t) => t.stop()) } catch {}
-    ref.current = {}; setStatus('idle'); setInLvl(0); setOutLvl(0)
+    ref.current = {}; setStatus('idle'); setInLvl(0); setOutLvl(0); setTraces([])
   }
 
-  const dot = { idle: 'bg-line', connecting: 'bg-yellow-400 animate-pulse', live: 'bg-emerald-400',
-                reconnecting: 'bg-yellow-400 animate-pulse', error: 'bg-hot' }[status]
+  const dot = { idle: 'bg-line', connecting: 'bg-vu animate-pulse', live: 'bg-led',
+                reconnecting: 'bg-vu animate-pulse', error: 'bg-clip' }[status]
 
   return (
-    <div className="panel p-8 max-w-2xl">
-      <div className="flex items-center gap-3 mb-4">
-        <span className={`w-3 h-3 rounded-full ${dot}`} />
-        <div>
-          <p className="font-display text-lg">{STATUS_LABEL[status]}</p>
-          <p className="text-xs text-dim">Mic → convert → headphones. Use headphones to avoid feedback.</p>
+    <div className="panel p-5 sm:p-8 max-w-2xl">
+      <div className="flex items-center gap-3 mb-5">
+        <span className={`w-2.5 h-2.5 rounded-full ${dot}`} aria-hidden />
+        <div className="min-w-0">
+          <p className="font-display text-lg leading-tight">{STATUS_LABEL[status]}</p>
+          <p className="text-xs text-dim flex items-center gap-1.5 mt-0.5">
+            <Headphones size={12} aria-hidden /> Use headphones — speakers feed the
+            converted voice back into the mic.
+          </p>
         </div>
       </div>
 
-      <div className="space-y-2 mb-6">
-        <Meter label="mic" level={inLvl} />
-        <Meter label="out" level={outLvl} />
+      <Scope traces={traces} live={live} height={150} className="mb-4" />
+
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 mb-6">
+        <LevelLED level={inLvl} label="MIC" />
+        <LevelLED level={outLvl} label="OUT" />
         {live && (
-          <p className="font-mono text-[10px] text-dim">
+          <span className="font-mono text-[10px] text-dim">
             buffer {health.cushion}ms · underruns {health.underruns}
             {health.underruns > 5 ? ' — machine is struggling; close heavy apps' : ''}
-          </p>
+          </span>
         )}
       </div>
 
-      <div className="flex flex-wrap gap-2 mb-6">
+      <p className="label mb-2">VOICE</p>
+      <div className="flex flex-wrap gap-2 mb-6" role="radiogroup" aria-label="Realtime voice preset">
         {voices.map((v) => (
-          <button key={v.id} onClick={() => setPreset(v.id)}
-            className={`font-mono text-xs px-3 py-1.5 rounded-lg border ${
-              preset === v.id ? 'border-signal bg-signal/10 text-white' : 'border-line text-dim'}`}>
+          <button key={v.id} role="radio" aria-checked={preset === v.id} onClick={() => setPreset(v.id)}
+            className={`font-mono text-xs px-3 py-1.5 rounded-lg border transition-colors duration-fast ${
+              preset === v.id ? 'border-vu bg-vu/10 text-bone' : 'border-line text-dim hover:border-dim'}`}>
             {v.name}
           </button>
         ))}
       </div>
 
-      {err && <p className="text-hot text-xs mb-4 font-mono">{err}</p>}
       {live || status === 'connecting'
         ? <Btn variant="danger" onClick={stop}>Stop</Btn>
-        : <Btn onClick={start}>Start microphone</Btn>}
-      <p className="text-[11px] text-dim mt-4 font-mono">
-        CPU DSP path: subtle natural presets + character effects, ~50–150ms round trip.
-        Honest note: fully-human voice swap in real time needs the optional GPU
-        neural engine (Seed-VC/RVC) — see backend/app/engine/neural.py.
+        : <Btn onClick={start}><Mic size={14} aria-hidden /> Start microphone</Btn>}
+      <p className="text-[11px] text-dim mt-4 font-mono leading-relaxed">
+        CPU DSP path: subtle natural presets + character effects, ~150–250ms round trip.
+        Fully-human voice swap in real time needs the optional GPU neural engine
+        (Seed-VC/RVC) — see backend/app/engine/neural.py.
       </p>
     </div>
   )

@@ -40,14 +40,21 @@ python run.py                 # http://localhost:8000  (API docs at /docs)
 > GPU owners: for CUDA torch (faster voice cloning), install torch first:
 > `pip install --index-url https://download.pytorch.org/whl/cu121 torch torchaudio`
 
-### 2. Download the Piper TTS voices (~370MB, one time)
+### 2. Download the Piper TTS voices (~900MB, one time)
+
+13 voices: 10 natural US (5 female, 5 male) + 3 UK accents (British, Scottish,
+Northern English).
 
 ```powershell
 cd backend\app\models\tts   # create it if missing
-$base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US"
-foreach ($v in @("amy/medium/en_US-amy-medium", "lessac/medium/en_US-lessac-medium",
-                 "ryan/high/en_US-ryan-high", "hfc_female/medium/en_US-hfc_female-medium",
-                 "hfc_male/medium/en_US-hfc_male-medium")) {
+$base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en"
+foreach ($v in @("en_US/amy/medium/en_US-amy-medium", "en_US/lessac/medium/en_US-lessac-medium",
+                 "en_US/ryan/high/en_US-ryan-high", "en_US/hfc_female/medium/en_US-hfc_female-medium",
+                 "en_US/hfc_male/medium/en_US-hfc_male-medium", "en_US/joe/medium/en_US-joe-medium",
+                 "en_US/john/medium/en_US-john-medium", "en_US/kristin/medium/en_US-kristin-medium",
+                 "en_US/bryce/medium/en_US-bryce-medium", "en_US/ljspeech/high/en_US-ljspeech-high",
+                 "en_GB/alan/medium/en_GB-alan-medium", "en_GB/alba/medium/en_GB-alba-medium",
+                 "en_GB/northern_english_male/medium/en_GB-northern_english_male-medium")) {
   $name = Split-Path $v -Leaf
   curl.exe -sL -o "$name.onnx" "$base/$v.onnx"
   curl.exe -sL -o "$name.onnx.json" "$base/$v.onnx.json"

@@ -19,7 +19,7 @@ def all_voices(db: Session = Depends(get_db), user: User = Depends(get_current_u
                "description": "Your cloned voice", "builtin": False} for v in custom]
     # TTS picker: natural Piper voices first (clean, no processing), then the
     # character presets (Piper speech + effect), then the user's clones.
-    tts = [{"id": v.id, "name": f"{v.name} (US)", "category": v.category,
+    tts = [{"id": v.id, "name": v.name, "category": v.category,
             "description": v.description, "builtin": True}
            for v in PIPER_VOICES.values() if voice_available(v.id)]
     tts += [{"id": pid, "name": PRESETS[pid].name, "category": "character",

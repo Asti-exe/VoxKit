@@ -2,37 +2,90 @@
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: dark; }
+/* ------------------------------------------------------------------ */
+/* voxkit "console" theme — vintage recording-console palette.        */
+/* Dark = powered studio at night (default). Light = daylight studio. */
+/* Tokens are r g b triplets so Tailwind alpha modifiers work.        */
+/* ------------------------------------------------------------------ */
+:root {
+  color-scheme: dark;
+  --ink: 20 18 16;        /* warm chassis black — not blue-black */
+  --panel: 28 25 22;      /* raised module face */
+  --line: 51 46 40;       /* panel seams */
+  --bone: 232 225 212;    /* silkscreen lettering */
+  --dim: 148 137 122;     /* secondary labels */
+  --vu: 232 163 61;       /* VU-meter amber — THE accent */
+  --led: 127 176 105;     /* signal LED green — live/success */
+  --clip: 196 69 60;      /* clip red — errors only */
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+  --ink: 240 235 226;     /* warm paper */
+  --panel: 250 247 240;
+  --line: 217 208 192;
+  --bone: 37 33 28;
+  --dim: 122 114 100;
+  --vu: 178 116 24;       /* darker amber for AA contrast on paper */
+  --led: 74 122 80;
+  --clip: 168 58 50;
+}
 
 body {
   margin: 0;
-  background:
-    radial-gradient(1100px 600px at 15% -10%, rgba(124,92,255,0.14), transparent 60%),
-    radial-gradient(900px 500px at 100% 0%, rgba(34,211,238,0.10), transparent 55%),
-    #0a0b0f;
-  color: #e7e9f0;
-  font-family: "Space Grotesk", system-ui, sans-serif;
+  background: rgb(var(--ink));
+  color: rgb(var(--bone));
+  font-family: 'Archivo Variable', Archivo, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 
-/* thin patch-cable divider used as the signature accent */
-.cable {
-  height: 2px;
-  background: linear-gradient(90deg, transparent, #7c5cff 20%, #22d3ee 55%, #ff5c8a 85%, transparent);
-  opacity: 0.7;
+/* module surfaces */
+.panel {
+  background: rgb(var(--panel));
+  border: 1px solid rgb(var(--line));
+  border-radius: 14px;
+}
+.chip {
+  border: 1px solid rgb(var(--line));
+  background: rgb(var(--ink) / 0.55);
+  color: rgb(var(--bone));
+}
+.chip::placeholder { color: rgb(var(--dim) / 0.7); }
+
+/* hairline divider — a quiet seam, not a neon cable */
+.seam { height: 1px; background: rgb(var(--line)); }
+
+/* engraved section labels */
+.label {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgb(var(--dim));
 }
 
-.panel { background: #12141c; border: 1px solid #242838; border-radius: 16px; }
-.chip  { border: 1px solid #242838; background: #0f1119; }
+/* tab crossfade */
+.tabfade { animation: tabfade 150ms ease-out; }
+@keyframes tabfade { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 
-/* animated VU / waveform bars — the memorable element */
-@keyframes vu { 0%,100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
-.bar { transform-origin: bottom; animation: vu 1.1s ease-in-out infinite; }
+/* toast slide */
+.toast-in { animation: toastin 180ms ease-out; }
+@keyframes toastin { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-button:focus-visible, input:focus-visible, a:focus-visible {
-  outline: 2px solid #22d3ee; outline-offset: 2px;
+/* skeleton shimmer (opacity only — safe for reduced motion, still gated) */
+.skeleton { background: rgb(var(--line) / 0.5); border-radius: 6px; animation: skel 1.2s ease-in-out infinite; }
+@keyframes skel { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }
+
+button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible, [role='button']:focus-visible {
+  outline: 2px solid rgb(var(--vu));
+  outline-offset: 2px;
+  border-radius: 6px;
 }
-@media (prefers-reduced-motion: reduce) { .bar { animation: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .tabfade, .toast-in, .skeleton { animation: none; }
+  * { transition-duration: 0.01ms !important; }
+}
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: #242838; border-radius: 10px; }
+::-webkit-scrollbar-thumb { background: rgb(var(--line)); border-radius: 10px; }
