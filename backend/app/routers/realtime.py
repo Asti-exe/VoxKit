@@ -38,24 +38,33 @@ MAX_CHUNK = 1 << 15   # 32k samples (~0.7s @48k) — reject absurd frames
 
 
 class _Agc:
-    """Slew-limited automatic gain: keep speech near a comfortable RMS.
+    """Gated AGC with asymmetric slew and a peak limiter.
 
-    - Gated: chunks below the noise floor never update or receive extra gain,
-      so silence stays silent (no pumping, no noise blasts).
-    - Slew-limited: gain moves gradually toward the target, so word-to-word
-      loudness is steady instead of jumpy.
+    - Gated: chunks below the noise floor never update the gain and are never
+      boosted, so silence stays silent (no pumping, no noise blasts).
+    - Asymmetric: gain RISES slowly (a quiet word can't wind the gain up fast
+      enough to make the next loud word explode) but FALLS fast (loud input
+      ducks immediately instead of distorting).
+    - Peak limiter: gain is capped so no chunk can ever exceed -0.5 dBFS —
+      without this, gain wound up during quiet speech hard-clipped the next
+      loud onset into crunchy distortion.
     """
 
-    def __init__(self, target_rms: float = 0.09, max_gain: float = 6.0,
-                 floor: float = 0.004, slew: float = 0.25):
-        self.target, self.max_gain, self.floor, self.slew = target_rms, max_gain, floor, slew
+    def __init__(self, target_rms: float = 0.08, max_gain: float = 4.0,
+                 floor: float = 0.004, up: float = 0.08, down: float = 0.5):
+        self.target, self.max_gain, self.floor = target_rms, max_gain, floor
+        self.up, self.down = up, down
         self.gain = 1.0
 
     def __call__(self, y: np.ndarray) -> np.ndarray:
         rms = float(np.sqrt(np.mean(y * y)) + 1e-12)
         if rms > self.floor:
             want = min(self.target / rms, self.max_gain)
-            self.gain += (want - self.gain) * self.slew
+            rate = self.down if want < self.gain else self.up
+            self.gain += (want - self.gain) * rate
+        peak = float(np.max(np.abs(y))) + 1e-9
+        if peak * self.gain > 0.95:          # limiter: never clip
+            self.gain = 0.95 / peak
         return np.clip(y * self.gain, -1.0, 1.0).astype(np.float32)
 
 

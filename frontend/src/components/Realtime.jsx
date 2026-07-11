@@ -49,6 +49,7 @@ export default function Realtime() {
   const [err, setErr] = useState('')
   const [inLvl, setInLvl] = useState(0)
   const [outLvl, setOutLvl] = useState(0)
+  const [health, setHealth] = useState({ underruns: 0, cushion: 150 })
   const ref = useRef({})
   const live = status === 'live' || status === 'reconnecting'
 
@@ -57,6 +58,19 @@ export default function Realtime() {
     if (status === 'live' && ref.current.ws?.readyState === 1)
       ref.current.ws.send(JSON.stringify({ preset }))
   }, [preset, status])
+  // Meter/health UI updates are throttled to ~7fps: calling setState per
+  // audio chunk (23x/s) janks the main thread, which delays ws.onmessage
+  // and causes the very playback underruns we're trying to avoid.
+  useEffect(() => {
+    if (!live) return
+    const id = setInterval(() => {
+      setInLvl(ref.current.inLvl || 0)
+      setOutLvl(ref.current.outLvl || 0)
+      setHealth({ underruns: ref.current.underruns || 0,
+                  cushion: Math.round((ref.current.cushion || 0.15) * 1000) })
+    }, 150)
+    return () => clearInterval(id)
+  }, [live])
   useEffect(() => () => stop(), [])
 
   function rms(f32) {
@@ -85,10 +99,23 @@ export default function Realtime() {
       const buf = ctx.createBuffer(1, pcm.length, ctx.sampleRate)
       const ch = buf.getChannelData(0)
       for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768
-      setOutLvl(rms(ch))
+      ref.current.outLvl = rms(ch)
       const s = ctx.createBufferSource(); s.buffer = buf; s.connect(ctx.destination)
-      // schedule with a small lead so chunks butt up against each other gap-free
-      ref.current.playT = Math.max(ref.current.playT || 0, ctx.currentTime + 0.05)
+      // Jitter-buffered playback: build a cushion ONCE, then schedule chunks
+      // back-to-back so they play gap-free. Only rebuild after a true
+      // underrun (clock nearly caught up with the schedule); re-adding lead
+      // per-chunk (the old code) turned every jitter spike into an audible
+      // gap + click. The cushion grows adaptively if underruns keep coming
+      // (busy machine), trading a little latency for smoothness.
+      const now = ctx.currentTime
+      if (!ref.current.playT || ref.current.playT < now + 0.02) {
+        if (ref.current.playT) {
+          ref.current.underruns = (ref.current.underruns || 0) + 1
+          ref.current.cushion = Math.min(0.35, (ref.current.cushion || 0.15) + 0.05)
+        }
+        ref.current.cushion = ref.current.cushion || 0.15
+        ref.current.playT = now + ref.current.cushion
+      }
       s.start(ref.current.playT); ref.current.playT += buf.duration
     }
     ws.onerror = () => setErr('WebSocket error — is the backend running on :8000?')
@@ -117,7 +144,7 @@ export default function Realtime() {
       const node = new AudioWorkletNode(ctx, 'mic-capture')
       node.port.onmessage = (e) => {
         const f = e.data
-        setInLvl(rms(f))
+        ref.current.inLvl = rms(f)
         const ws = ref.current.ws
         if (!ws || ws.readyState !== 1) return
         const pcm = new Int16Array(f.length)
@@ -156,6 +183,12 @@ export default function Realtime() {
       <div className="space-y-2 mb-6">
         <Meter label="mic" level={inLvl} />
         <Meter label="out" level={outLvl} />
+        {live && (
+          <p className="font-mono text-[10px] text-dim">
+            buffer {health.cushion}ms · underruns {health.underruns}
+            {health.underruns > 5 ? ' — machine is struggling; close heavy apps' : ''}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2 mb-6">

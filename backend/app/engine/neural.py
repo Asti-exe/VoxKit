@@ -132,9 +132,14 @@ def realtime_available() -> bool:
         if _vc_checked:
             return _vc_model is not None
         _vc_checked = True
+        # Cheap filesystem check FIRST: importing torch takes several seconds
+        # cold, which would stall the first realtime WebSocket handshake for
+        # every user who hasn't installed a VC model (currently everyone).
+        if not VC_MODELS_DIR.exists():
+            return False
         try:
             import torch
-            if not torch.cuda.is_available() or not VC_MODELS_DIR.exists():
+            if not torch.cuda.is_available():
                 return False
             _vc_model = _load_vc()
         except Exception:
